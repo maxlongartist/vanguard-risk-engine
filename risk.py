@@ -70,6 +70,17 @@ def asset_group(asset: str) -> str:
     return "other"
 
 
+def _finite_float(value) -> float | None:
+    """Convert a numeric field to a finite float; reject bools and junk."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 class RiskEngine:
     def __init__(self, config: Config = Config(), halt_reason: str = ""):
         self._config = config
@@ -104,14 +115,15 @@ class RiskEngine:
                 f"{len(positions)} open + {len(pending)} pending)"
             )
 
+        normalized_asset = asset.strip().upper()
         # Check for duplicate asset in positions
         for pos in positions:
-            if pos.asset == asset:
+            if pos.asset.strip().upper() == normalized_asset:
                 return False, f"position already open for {asset}"
 
         # Check for duplicate asset in open orders (pending entry)
         for order in open_orders:
-            if order.asset == asset and not order.terminal:
+            if order.asset.strip().upper() == normalized_asset and not order.terminal:
                 return False, f"open order already pending for {asset}"
 
         group = asset_group(asset)
@@ -171,23 +183,31 @@ class RiskEngine:
         # absolute stop distance conservative; never net long/short exposure.
         committed_risk = 0.0
         for position in positions:
-            values = (position.entry_price, position.quantity, position.margin_allocated)
-            if any(not math.isfinite(v) or v < 0 for v in values):
+            entry_price = _finite_float(position.entry_price)
+            quantity = _finite_float(position.quantity)
+            margin = _finite_float(position.margin_allocated)
+            if (
+                entry_price is None or entry_price < 0
+                or quantity is None or quantity < 0
+                or margin is None or margin < 0
+            ):
                 return 0.0
-            stop = position.stop_loss
-            if stop is not None and (not math.isfinite(stop) or stop <= 0):
+            stop = None if position.stop_loss is None else _finite_float(position.stop_loss)
+            if position.stop_loss is not None and (stop is None or stop <= 0):
                 return 0.0
-            distance = abs(position.entry_price - stop) if stop is not None else position.entry_price
-            committed_risk += (distance + max(position.entry_price, stop or 0) * cost_fraction) * position.quantity
+            distance = abs(entry_price - stop) if stop is not None else entry_price
+            committed_risk += (distance + max(entry_price, stop or 0) * cost_fraction) * quantity
         for order in pending_orders or ():
             if order.terminal or order.action not in {Action.OPEN, Action.ADD, Action.REVERSE}:
                 continue
-            price, remaining, stop = order.price, order.remaining, order.stop_loss
-            if price is None or not math.isfinite(price) or price <= 0:
+            price = _finite_float(order.price)
+            remaining = _finite_float(order.remaining)
+            stop = None if order.stop_loss is None else _finite_float(order.stop_loss)
+            if price is None or price <= 0:
                 return 0.0
-            if not math.isfinite(remaining) or remaining < 0:
+            if remaining is None or remaining < 0:
                 return 0.0
-            if stop is not None and (not math.isfinite(stop) or stop <= 0):
+            if order.stop_loss is not None and (stop is None or stop <= 0):
                 return 0.0
             distance = abs(price - stop) if stop is not None else price
             committed_risk += (distance + max(price, stop or 0) * cost_fraction) * remaining
@@ -222,15 +242,12 @@ class RiskEngine:
         for po in pending_orders or ():
             if po.terminal or po.action not in {Action.OPEN, Action.ADD, Action.REVERSE}:
                 continue
-            try:
-                pending_price = float(po.price)
-                pending_quantity = float(po.remaining)
-            except (TypeError, ValueError):
-                # A malformed pending row must not manufacture margin
-                # capacity. Aggregate admission also fails closed below;
-                # returning zero here keeps direct callers safe as well.
-                return 0.0
-            if not math.isfinite(pending_price) or not math.isfinite(pending_quantity):
+            pending_price = _finite_float(po.price)
+            pending_quantity = _finite_float(po.remaining)
+            # A malformed pending row must not manufacture margin capacity.
+            # Aggregate admission also fails closed below; returning zero
+            # here keeps direct callers safe as well.
+            if pending_price is None or pending_quantity is None:
                 return 0.0
             if pending_price <= 0 or pending_quantity <= 0:
                 return 0.0
@@ -282,14 +299,16 @@ class RiskEngine:
                 Action.OPEN, Action.ADD, Action.REVERSE,
             }:
                 continue
-            remaining = max(0.0, float(order.remaining))
-            if remaining <= 0.0:
+            remaining = _finite_float(order.remaining)
+            if remaining is None or remaining < 0:
+                return False, (
+                    f"pending open order {order.order_id} has invalid remaining "
+                    "for aggregate risk admission"
+                )
+            if remaining == 0.0:
                 continue
-            try:
-                order_price = float(order.price)
-            except (TypeError, ValueError):
-                order_price = float("nan")
-            if not math.isfinite(order_price) or order_price <= 0:
+            order_price = _finite_float(order.price)
+            if order_price is None or order_price <= 0:
                 return False, (
                     f"pending open order {order.order_id} has no valid price "
                     "for aggregate risk admission"
@@ -300,11 +319,8 @@ class RiskEngine:
                 if leverage > 0 else order_price * remaining
             )
             if order.stop_loss is not None:
-                try:
-                    order_stop = float(order.stop_loss)
-                except (TypeError, ValueError):
-                    order_stop = float("nan")
-                if not math.isfinite(order_stop) or order_stop <= 0:
+                order_stop = _finite_float(order.stop_loss)
+                if order_stop is None or order_stop <= 0:
                     return False, (
                         f"pending open order {order.order_id} has invalid stop "
                         "for aggregate risk admission"

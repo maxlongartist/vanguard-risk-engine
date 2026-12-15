@@ -37,3 +37,41 @@ class RiskTests(unittest.TestCase):
         order = Order("BTC", 100, 4, 90)
         self.assertFalse(self.engine.check_total_risk(1000, [], [order])[0])
         self.assertEqual(self.engine.size_position(1000, 100, 95, [], [order]), 0)
+
+    def test_duplicate_asset_is_case_insensitive(self):
+        held = Position("btc", 100, 1, 50, 95)
+        self.assertFalse(self.engine.can_open_position("BTC", [held], [])[0])
+        pending = Order("btc", 100, 1, 95)
+        self.assertFalse(self.engine.can_open_position("BTC", [], [pending])[0])
+
+    def test_malformed_pending_rows_fail_closed(self):
+        malformed = (
+            Order("BTC", "bad", 1, 95),
+            Order("BTC", 100, "bad", 95),
+            Order("BTC", 100, 1, "bad"),
+            Order("BTC", None, 1, 95),
+            Order("BTC", 100, None, 95),
+            Order("BTC", float("nan"), 1, 95),
+            Order("BTC", 100, float("inf"), 95),
+            Order("BTC", True, 1, 95),
+            Order("BTC", 100, -1, 95),
+        )
+        for order in malformed:
+            self.assertEqual(
+                self.engine.size_position(1000, 100, 95, [], [order]), 0
+            )
+            self.assertFalse(
+                self.engine.check_total_risk(1000, [], [order])[0]
+            )
+
+    def test_numeric_string_pending_fields_are_accepted(self):
+        numeric = Order("BTC", 100, 1, 95)
+        text = Order("BTC", "100", "1", "95")
+        self.assertEqual(
+            self.engine.size_position(1000, 100, 95, [], [numeric]),
+            self.engine.size_position(1000, 100, 95, [], [text]),
+        )
+        self.assertEqual(
+            self.engine.check_total_risk(1000, [], [numeric]),
+            self.engine.check_total_risk(1000, [], [text]),
+        )
