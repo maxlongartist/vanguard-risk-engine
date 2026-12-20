@@ -60,9 +60,22 @@ class RiskTests(unittest.TestCase):
             self.assertEqual(
                 self.engine.size_position(1000, 100, 95, [], [order]), 0
             )
+            self.assertEqual(
+                self.engine.size_position(
+                    1000, 100, 95, [], [order], asset="BTC"
+                ),
+                0,
+            )
             self.assertFalse(
                 self.engine.check_total_risk(1000, [], [order])[0]
             )
+
+    def test_asset_cap_subtracts_pending_allocation(self):
+        pending = Order("BTC", 100, 1.5, 95)
+        self.assertEqual(
+            self.engine.size_position(1000, 100, 95, [], [pending], asset="BTC"),
+            0.5,
+        )
 
     def test_numeric_string_pending_fields_are_accepted(self):
         numeric = Order("BTC", 100, 1, 95)
@@ -74,4 +87,8 @@ class RiskTests(unittest.TestCase):
         self.assertEqual(
             self.engine.check_total_risk(1000, [], [numeric]),
             self.engine.check_total_risk(1000, [], [text]),
+        )
+        self.assertEqual(
+            self.engine.size_position(1000, 100, 95, [], [numeric], asset="BTC"),
+            self.engine.size_position(1000, 100, 95, [], [text], asset="BTC"),
         )

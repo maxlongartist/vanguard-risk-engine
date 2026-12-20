@@ -222,21 +222,30 @@ class RiskEngine:
         if asset:
             normalized = asset.strip().upper()
             allocated = sum(
-                p.entry_price * p.quantity for p in positions
+                float(p.entry_price) * float(p.quantity) for p in positions
                 if p.asset.strip().upper() == normalized
             )
-            allocated += sum(
-                float(o.price) * o.remaining for o in pending_orders or ()
-                if not o.terminal
-                and o.action in {Action.OPEN, Action.ADD, Action.REVERSE}
-                and o.asset.strip().upper() == normalized
-            )
+            for o in pending_orders or ():
+                if (
+                    o.terminal
+                    or o.action not in {Action.OPEN, Action.ADD, Action.REVERSE}
+                    or o.asset.strip().upper() != normalized
+                ):
+                    continue
+                order_price = _finite_float(o.price)
+                order_remaining = _finite_float(o.remaining)
+                if (
+                    order_price is None or order_price <= 0
+                    or order_remaining is None or order_remaining <= 0
+                ):
+                    return 0.0
+                allocated += order_price * order_remaining
             max_notional = max(0.0, max_notional - allocated)
         max_qty_by_margin = max_notional / entry if entry > 0 else 0.0
         quantity = min(quantity, max_qty_by_margin)
 
         # Cap by remaining margin pool
-        used_margin = sum(p.margin_allocated for p in positions)
+        used_margin = sum(float(p.margin_allocated) for p in positions)
         # Reserve margin for outstanding pending orders so the shared pool
         # cannot be over-allocated across not-yet-filled entries.
         for po in pending_orders or ():
