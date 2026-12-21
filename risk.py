@@ -292,15 +292,42 @@ class RiskEngine:
         Returns (within_limits, reason). reason is empty when within limits.
         """
         risk = self._config.risk
+        equity_value = _finite_float(equity)
+        if equity_value is None or equity_value < 0:
+            return False, (
+                "equity must be a finite non-negative number for aggregate "
+                "risk admission"
+            )
+        equity = equity_value
 
         # Check aggregate stop risk for filled positions and outstanding open
         # intents.  A pending entry already reserves exposure even though it
         # is not a Position yet; omitting it lets several orders collectively
         # exceed the portfolio stop-risk budget before the next fill cycle.
         total_stop_risk = 0.0
+        total_margin = 0.0
         for pos in positions:
-            if pos.stop_loss is not None:
-                total_stop_risk += abs(pos.entry_price - pos.stop_loss) * pos.quantity
+            entry_price = _finite_float(pos.entry_price)
+            quantity = _finite_float(pos.quantity)
+            margin = _finite_float(pos.margin_allocated)
+            if (
+                entry_price is None or entry_price < 0
+                or quantity is None or quantity < 0
+                or margin is None or margin < 0
+            ):
+                return False, (
+                    f"position for {pos.asset} has invalid entry, quantity or "
+                    "margin for aggregate risk admission"
+                )
+            stop = None if pos.stop_loss is None else _finite_float(pos.stop_loss)
+            if pos.stop_loss is not None and (stop is None or stop <= 0):
+                return False, (
+                    f"position for {pos.asset} has invalid stop for aggregate "
+                    "risk admission"
+                )
+            if stop is not None:
+                total_stop_risk += abs(entry_price - stop) * quantity
+            total_margin += margin
 
         pending_margin = 0.0
         for order in pending_orders or ():
@@ -347,7 +374,7 @@ class RiskEngine:
             )
 
         # Check aggregate margin usage
-        total_margin = sum(p.margin_allocated for p in positions) + pending_margin
+        total_margin += pending_margin
         max_margin = equity * risk.max_margin_fraction
         if total_margin > max_margin:
             return False, (

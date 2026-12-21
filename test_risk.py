@@ -92,3 +92,32 @@ class RiskTests(unittest.TestCase):
             self.engine.size_position(1000, 100, 95, [], [numeric], asset="BTC"),
             self.engine.size_position(1000, 100, 95, [], [text], asset="BTC"),
         )
+
+    def test_malformed_equity_and_positions_fail_closed(self):
+        for equity in (float("nan"), float("inf"), float("-inf"), "bad", True, -1):
+            ok, reason = self.engine.check_total_risk(equity, [], [])
+            self.assertFalse(ok)
+            self.assertTrue(reason)
+        malformed = (
+            Position("BTC", float("nan"), 1, 0, 90),
+            Position("BTC", float("inf"), 1, 0, 90),
+            Position("BTC", 100, float("nan"), 0, 90),
+            Position("BTC", 100, -1, 0, 90),
+            Position("BTC", 100, 1, float("nan"), 90),
+            Position("BTC", 100, 1, -1, 90),
+            Position("BTC", 100, 1, 0, float("nan")),
+            Position("BTC", 100, 1, 0, 0),
+            Position("BTC", -100, 1, 0, 90),
+        )
+        for position in malformed:
+            ok, reason = self.engine.check_total_risk(1000, [position], [])
+            self.assertFalse(ok)
+            self.assertTrue(reason)
+
+    def test_valid_numeric_string_positions_pass_total_risk(self):
+        numeric = Position("BTC", 100, 1, 50, 95)
+        text = Position("BTC", "100", "1", "50", "95")
+        self.assertEqual(
+            self.engine.check_total_risk(10000, [numeric], []),
+            self.engine.check_total_risk(10000, [text], []),
+        )
