@@ -166,8 +166,15 @@ class RiskEngine:
           - remaining margin pool
         """
         risk = self._config.risk
-        if any(not math.isfinite(v) for v in (equity, entry, stop_loss, round_trip_cost_bps)):
+        equity_value = _finite_float(equity)
+        entry_value = _finite_float(entry)
+        stop_value = _finite_float(stop_loss)
+        cost_value = _finite_float(round_trip_cost_bps)
+        if None in (equity_value, entry_value, stop_value, cost_value):
             return 0.0
+        equity, entry, stop_loss, round_trip_cost_bps = (
+            equity_value, entry_value, stop_value, cost_value
+        )
         if min(equity, entry, stop_loss) <= 0 or round_trip_cost_bps < 0:
             return 0.0
         if abs(entry - stop_loss) < 1e-12:

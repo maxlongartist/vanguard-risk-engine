@@ -33,6 +33,16 @@ class RiskTests(unittest.TestCase):
     def test_bad_price(self):
         self.assertEqual(self.engine.size_position(1000, float("nan"), 90, []), 0)
 
+    def test_malformed_sizing_inputs_fail_closed(self):
+        size = self.engine.size_position
+        for value in ("bad", None, True, False, float("nan"), float("inf")):
+            self.assertEqual(size(value, 100, 90, []), 0)
+            self.assertEqual(size(1000, value, 90, []), 0)
+            self.assertEqual(size(1000, 100, value, []), 0)
+            self.assertEqual(size(1000, 100, 90, [], round_trip_cost_bps=value), 0)
+        self.assertEqual(size(1000, 100, 90, [], round_trip_cost_bps=-1), 0)
+        self.assertEqual(size(1000, 100, 90, []), 1)
+
     def test_pending_exhausts_budget(self):
         order = Order("BTC", 100, 4, 90)
         self.assertFalse(self.engine.check_total_risk(1000, [], [order])[0])
