@@ -131,3 +131,20 @@ class RiskTests(unittest.TestCase):
             self.engine.check_total_risk(10000, [numeric], []),
             self.engine.check_total_risk(10000, [text], []),
         )
+
+
+class ZeroRemainingPendingTests(unittest.TestCase):
+    def test_zero_remaining_pending_order_does_not_block_sizing(self):
+        engine = RiskEngine()
+        empty = engine.size_position(1000, 100, 95, [])
+        zero = Order("BTC", 100, 0, 95)
+        self.assertGreater(empty, 0)
+        self.assertEqual(engine.size_position(1000, 100, 95, [], [zero]), empty)
+        self.assertEqual(
+            engine.size_position(1000, 100, 95, [], [zero], asset="BTC"), empty
+        )
+
+    def test_zero_remaining_order_still_validates_its_price(self):
+        engine = RiskEngine()
+        for bad in (Order("BTC", 0, 0, 95), Order("BTC", "bad", 0, 95)):
+            self.assertEqual(engine.size_position(1000, 100, 95, [], [bad]), 0)

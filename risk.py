@@ -216,6 +216,8 @@ class RiskEngine:
                 return 0.0
             if order.stop_loss is not None and (stop is None or stop <= 0):
                 return 0.0
+            if remaining == 0.0:
+                continue
             distance = abs(price - stop) if stop is not None else price
             committed_risk += (distance + max(price, stop or 0) * cost_fraction) * remaining
         portfolio_budget = equity * risk.max_total_stop_risk_fraction * self._risk_multiplier
@@ -241,11 +243,12 @@ class RiskEngine:
                     continue
                 order_price = _finite_float(o.price)
                 order_remaining = _finite_float(o.remaining)
-                if (
-                    order_price is None or order_price <= 0
-                    or order_remaining is None or order_remaining <= 0
-                ):
+                if order_price is None or order_price <= 0:
                     return 0.0
+                if order_remaining is None or order_remaining < 0:
+                    return 0.0
+                if order_remaining == 0.0:
+                    continue
                 allocated += order_price * order_remaining
             max_notional = max(0.0, max_notional - allocated)
         max_qty_by_margin = max_notional / entry if entry > 0 else 0.0
@@ -265,8 +268,10 @@ class RiskEngine:
             # here keeps direct callers safe as well.
             if pending_price is None or pending_quantity is None:
                 return 0.0
-            if pending_price <= 0 or pending_quantity <= 0:
+            if pending_price <= 0 or pending_quantity < 0:
                 return 0.0
+            if pending_quantity == 0.0:
+                continue
             lev = self.leverage_for(po.asset)
             used_margin += (
                 pending_price * pending_quantity / lev
