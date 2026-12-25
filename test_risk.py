@@ -132,6 +132,46 @@ class RiskTests(unittest.TestCase):
             self.engine.check_total_risk(10000, [text], []),
         )
 
+    def test_malformed_asset_symbols_fail_closed(self):
+        for bad in (None, 5, [], "", "   "):
+            ok, reason = self.engine.can_open_position(bad, [], [])
+            self.assertFalse(ok)
+            self.assertTrue(reason)
+            self.assertFalse(
+                self.engine.can_open_position(
+                    "BTC", [Position(bad, 100, 1, 50, 95)], []
+                )[0]
+            )
+            self.assertFalse(
+                self.engine.can_open_position(
+                    "BTC", [], [Order(bad, 100, 1, 95)]
+                )[0]
+            )
+            self.assertEqual(
+                self.engine.size_position(
+                    1000, 100, 90, [Position(bad, 100, 1, 50, 95)]
+                ),
+                0,
+            )
+            self.assertEqual(
+                self.engine.size_position(1000, 100, 90, [], [Order(bad, 100, 1, 95)]),
+                0,
+            )
+            self.assertFalse(
+                self.engine.check_total_risk(
+                    1000, [Position(bad, 100, 1, 50, 95)], []
+                )[0]
+            )
+            self.assertFalse(
+                self.engine.check_total_risk(1000, [], [Order(bad, 100, 1, 95)])[0]
+            )
+        for bad in (5, [], "", "   "):
+            self.assertEqual(
+                self.engine.size_position(1000, 100, 90, [], asset=bad), 0
+            )
+        self.assertEqual(self.engine.leverage_for(None), 1)
+        self.assertGreater(self.engine.size_position(1000, 100, 90, []), 0)
+
 
 class ZeroRemainingPendingTests(unittest.TestCase):
     def test_zero_remaining_pending_order_does_not_block_sizing(self):

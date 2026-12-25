@@ -62,8 +62,16 @@ _ASSET_GROUPS = {
 }
 
 
+def _asset_symbol(value: object) -> str | None:
+    """Return a normalized non-empty symbol, or None for malformed input."""
+    if not isinstance(value, str):
+        return None
+    symbol = value.strip().upper()
+    return symbol or None
+
+
 def asset_group(asset: str) -> str:
-    normalized = asset.strip().upper()
+    normalized = _asset_symbol(asset)
     for group, symbols in _ASSET_GROUPS.items():
         if normalized in symbols:
             return group
@@ -101,6 +109,10 @@ class RiskEngine:
         if self._kill_switch:
             return False, f"kill switch active: {self._kill_reason}"
 
+        normalized_asset = _asset_symbol(asset)
+        if normalized_asset is None:
+            return False, "asset must be a non-empty symbol"
+
         risk = self._config.risk
         # Occupancy = open positions + outstanding (non-terminal) pending
         # orders. A pending order is a committed intent to hold a slot, so
@@ -115,25 +127,33 @@ class RiskEngine:
                 f"{len(positions)} open + {len(pending)} pending)"
             )
 
-        normalized_asset = asset.strip().upper()
         # Check for duplicate asset in positions
         for pos in positions:
-            if pos.asset.strip().upper() == normalized_asset:
+            symbol = _asset_symbol(pos.asset)
+            if symbol is None:
+                return False, "position has an invalid asset symbol"
+            if symbol == normalized_asset:
                 return False, f"position already open for {asset}"
 
         # Check for duplicate asset in open orders (pending entry)
         for order in open_orders:
-            if order.asset.strip().upper() == normalized_asset and not order.terminal:
+            if order.terminal:
+                continue
+            symbol = _asset_symbol(order.asset)
+            if symbol is None:
+                return False, "open order has an invalid asset symbol"
+            if symbol == normalized_asset:
                 return False, f"open order already pending for {asset}"
 
-        group = asset_group(asset)
+        group = asset_group(normalized_asset)
         # Unknown symbols are intentionally not placed in a fabricated
         # correlation bucket. Their ordinary portfolio caps still apply.
         if group != "other":
             correlated = sum(1 for p in positions if asset_group(p.asset) == group)
             correlated += sum(
                 1 for o in pending
-                if asset_group(o.asset) == group and o.asset != asset
+                if asset_group(o.asset) == group
+                and _asset_symbol(o.asset) != normalized_asset
             )
             if correlated >= risk.max_correlated_positions:
                 return False, (
@@ -180,6 +200,11 @@ class RiskEngine:
         if abs(entry - stop_loss) < 1e-12:
             return 0.0
         cost_fraction = round_trip_cost_bps / 10_000
+        normalized_asset = None
+        if asset is not None:
+            normalized_asset = _asset_symbol(asset)
+            if normalized_asset is None:
+                return 0.0
         per_unit_risk = abs(entry - stop_loss) + max(entry, stop_loss) * cost_fraction
         if per_unit_risk < 1e-12:
             return 0.0
@@ -190,6 +215,8 @@ class RiskEngine:
         # absolute stop distance conservative; never net long/short exposure.
         committed_risk = 0.0
         for position in positions:
+            if _asset_symbol(position.asset) is None:
+                return 0.0
             entry_price = _finite_float(position.entry_price)
             quantity = _finite_float(position.quantity)
             margin = _finite_float(position.margin_allocated)
@@ -207,6 +234,8 @@ class RiskEngine:
         for order in pending_orders or ():
             if order.terminal or order.action not in {Action.OPEN, Action.ADD, Action.REVERSE}:
                 continue
+            if _asset_symbol(order.asset) is None:
+                return 0.0
             price = _finite_float(order.price)
             remaining = _finite_float(order.remaining)
             stop = None if order.stop_loss is None else _finite_float(order.stop_loss)
@@ -228,17 +257,16 @@ class RiskEngine:
         max_notional = equity * risk.max_position_margin_fraction
         # ADD orders must share the original asset allocation, not receive
         # a fresh per-position allowance on every analysis cycle.
-        if asset:
-            normalized = asset.strip().upper()
+        if normalized_asset:
             allocated = sum(
                 float(p.entry_price) * float(p.quantity) for p in positions
-                if p.asset.strip().upper() == normalized
+                if _asset_symbol(p.asset) == normalized_asset
             )
             for o in pending_orders or ():
                 if (
                     o.terminal
                     or o.action not in {Action.OPEN, Action.ADD, Action.REVERSE}
-                    or o.asset.strip().upper() != normalized
+                    or _asset_symbol(o.asset) != normalized_asset
                 ):
                     continue
                 order_price = _finite_float(o.price)
@@ -283,7 +311,7 @@ class RiskEngine:
         # pending-order reservation.  Falling back to the default leverage
         # here overstated capacity for OTHER_CRYPTO (and any future asset
         # class with a different venue leverage policy).
-        leverage = self._effective_leverage_for_margin(asset)
+        leverage = self._effective_leverage_for_margin(normalized_asset)
         max_qty_by_pool = (remaining_margin * leverage) / entry if entry > 0 else 0.0
         quantity = min(quantity, max_qty_by_pool)
 
@@ -319,6 +347,8 @@ class RiskEngine:
         total_stop_risk = 0.0
         total_margin = 0.0
         for pos in positions:
+            if _asset_symbol(pos.asset) is None:
+                return False, "position has an invalid asset symbol for aggregate risk admission"
             entry_price = _finite_float(pos.entry_price)
             quantity = _finite_float(pos.quantity)
             margin = _finite_float(pos.margin_allocated)
@@ -347,6 +377,11 @@ class RiskEngine:
                 Action.OPEN, Action.ADD, Action.REVERSE,
             }:
                 continue
+            if _asset_symbol(order.asset) is None:
+                return False, (
+                    f"pending open order {order.order_id} has invalid asset "
+                    "for aggregate risk admission"
+                )
             remaining = _finite_float(order.remaining)
             if remaining is None or remaining < 0:
                 return False, (
@@ -399,7 +434,7 @@ class RiskEngine:
     def leverage_for(self, asset: str) -> float:
         """Return the configured leverage for an asset class."""
         risk = self._config.risk
-        normalized = asset.strip().upper()
+        normalized = _asset_symbol(asset)
         if normalized in MAJOR_CRYPTO:
             return risk.crypto_leverage
         if normalized in OTHER_CRYPTO:
